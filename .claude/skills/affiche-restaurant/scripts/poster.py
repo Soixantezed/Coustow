@@ -168,12 +168,13 @@ def gradient(size, top_alpha, bottom_alpha, color="#000000"):
     return layer
 
 
-def price_badge(canvas, cx, cy, r, price, label, st, title_spec):
+def price_badge(canvas, cx, cy, r, price, label, st, title_spec, alt=False):
     d = ImageDraw.Draw(canvas)
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=rgba(st["accent"]))
+    bg, fg = (st["text"], st["panel"]) if alt else (st["accent"], st["on_accent"])
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=rgba(bg))
     d.ellipse((cx - r * 0.9, cy - r * 0.9, cx + r * 0.9, cy + r * 0.9),
-              outline=rgba(st["on_accent"], 140), width=max(2, r // 40))
-    col = rgba(st["on_accent"])
+              outline=rgba(fg, 140), width=max(2, r // 40))
+    col = rgba(fg)
     inner = int(r * 1.45)
     if label:
         fl, ll = fit(d, label.upper(), st["body"], inner, r * 0.3, int(r * 0.24), 10, max_lines=1)
@@ -323,6 +324,12 @@ def compose(a, W, H, safe):
         else:
             cx, cy = W // 2, int(H * 0.80) - (int(U * 0.06) if a.cta else 0)
         price_badge(canvas, cx, cy, r, a.price, a.price_label, st, T)
+        if a.price2:  # 2e pastille (ex. menu enfant / menu adulte), couleur inversée
+            if tpl == "bandeau-bas":
+                cx2, cy2 = cx, cy - int(r * 2.15)
+            else:
+                cx2, cy2 = cx - int(r * 2.15), cy
+            price_badge(canvas, cx2, cy2, r, a.price2, a.price2_label, st, T, alt=True)
 
     # --- bloc texte : surtitre / titre / sous-titre / détails / CTA
     reserve_bottom = 0
@@ -395,6 +402,8 @@ def main():
     ap.add_argument("--details", help="dates, horaires, contenu du menu (\\n pour aller à la ligne)")
     ap.add_argument("--price")
     ap.add_argument("--price-label", help="petit texte au-dessus du prix : menu, seulement, dès…")
+    ap.add_argument("--price2", help="2e prix (ex. menu adulte), pastille aux couleurs inversées")
+    ap.add_argument("--price2-label")
     ap.add_argument("--badge", help="pastille : NOUVEAU, -20 %, FAIT MAISON…")
     ap.add_argument("--cta", help="appel à l'action")
     ap.add_argument("--footer", help="adresse · téléphone · site / réseaux")
