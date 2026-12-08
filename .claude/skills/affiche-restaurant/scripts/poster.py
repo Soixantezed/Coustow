@@ -321,6 +321,8 @@ def compose(a, W, H, safe):
         elif tpl in ("split", "cadre"):
             ih = int(H * a.split)
             cx, cy = W - m - r, ih - r // 2 - (0 if tpl == "split" else m // 2)
+            if a.price_side == "gauche":
+                cx = m + r
         else:
             cx, cy = W // 2, int(H * 0.80) - (int(U * 0.06) if a.cta else 0)
         price_badge(canvas, cx, cy, r, a.price, a.price_label, st, T)
@@ -328,7 +330,7 @@ def compose(a, W, H, safe):
             if tpl == "bandeau-bas":
                 cx2, cy2 = cx, cy - int(r * 2.15)
             else:
-                cx2, cy2 = cx - int(r * 2.15), cy
+                cx2, cy2 = cx + (1 if a.price_side == "gauche" else -1) * int(r * 2.15), cy
             price_badge(canvas, cx2, cy2, r, a.price2, a.price2_label, st, T, alt=True)
 
     # --- bloc texte : surtitre / titre / sous-titre / détails / CTA
@@ -404,6 +406,7 @@ def main():
     ap.add_argument("--price-label", help="petit texte au-dessus du prix : menu, seulement, dès…")
     ap.add_argument("--price2", help="2e prix (ex. menu adulte), pastille aux couleurs inversées")
     ap.add_argument("--price2-label")
+    ap.add_argument("--price-side", default="droite", choices=["droite", "gauche"], help="côté des pastilles prix (split/cadre)")
     ap.add_argument("--badge", help="pastille : NOUVEAU, -20 %, FAIT MAISON…")
     ap.add_argument("--cta", help="appel à l'action")
     ap.add_argument("--footer", help="adresse · téléphone · site / réseaux")
