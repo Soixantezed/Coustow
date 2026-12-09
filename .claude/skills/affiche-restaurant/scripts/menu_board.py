@@ -14,6 +14,7 @@ Config :
        "prices": [{"label": "menu enfant", "price": "7,50 €"}, {"label": "menu adulte", "price": "12 €"}]}
     ]}
   ],
+  "layout": "cartes" | "detoure"   (detoure : produits PNG détourés posés sur le fond, nom + étiquettes prix au-dessus)
   "footer": "Sur place ou à emporter", "legal": "Liste des allergènes disponible sur demande."
 }
 """
@@ -50,6 +51,85 @@ def photo_card(src, w, h, fit, focus, bg_top, bg_bottom, radius):
     return card, mask
 
 
+def cutout(src, w, h):
+    """Produit détouré (PNG alpha) mis à l'échelle dans w×h + ombre portée douce."""
+    im = src if isinstance(src, Image.Image) else ImageOps.exif_transpose(Image.open(src)).convert("RGBA")
+    bb = im.getchannel("A").point(lambda v: 255 if v > 20 else 0).getbbox()
+    if bb:
+        im = im.crop(bb)
+    im.thumbnail((w, h), Image.LANCZOS)
+    if im.width < w and im.height < h:  # agrandir si besoin
+        k = min(w / im.width, h / im.height)
+        im = im.resize((int(im.width * k), int(im.height * k)), Image.LANCZOS)
+    return im
+
+
+def shadow_of(im, blur, alpha=110):
+    a = im.getchannel("A").point(lambda v: int(v * alpha / 255))
+    sh = Image.new("RGBA", im.size, (60, 10, 25, 0))
+    sh.putalpha(a)
+    pad = blur * 3
+    big = Image.new("RGBA", (im.width + 2 * pad, im.height + 2 * pad), (60, 10, 25, 0))
+    big.alpha_composite(sh, (pad, pad))
+    return big.filter(ImageFilter.GaussianBlur(blur)), pad
+
+
+def confetti(canvas, U, colors, seed=7, density=0.0000016):
+    import random
+    rnd = random.Random(seed)
+    W, H = canvas.size
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    for _ in range(int(W * H * density)):
+        x, y = rnd.uniform(0, W), rnd.uniform(0, H)
+        c = P.rgba(rnd.choice(colors), rnd.randint(90, 170))
+        if rnd.random() < 0.5:
+            r = rnd.uniform(U * .003, U * .006)
+            d.ellipse((x - r, y - r, x + r, y + r), fill=c)
+        else:
+            import math
+            L, t = rnd.uniform(U * .008, U * .016), rnd.uniform(0, math.pi)
+            dx, dy = math.cos(t) * L / 2, math.sin(t) * L / 2
+            d.line((x - dx, y - dy, x + dx, y + dy), fill=c, width=max(2, int(U * .004)))
+    canvas.alpha_composite(layer)
+
+
+def price_tags(canvas, cx, y, prices, st, h, max_w):
+    """Étiquettes « LIBELLÉ  prix » façon flyer, centrées sur cx. Renvoie le bas."""
+    d = ImageDraw.Draw(canvas)
+    fl = P.font("Poppins-SemiBold.ttf", int(h * 0.30))
+    fp = P.font(st["title"], int(h * 0.62))
+    tags = []
+    for i, pr in enumerate(prices):
+        lab = (pr.get("label") or "").upper()
+        lw = P.text_w(d, lab, fl) if lab else 0
+        pw = P.text_w(d, pr["price"], fp)
+        tags.append((lab, pr["price"], lw, pw, lw + pw + int(h * (0.9 if lab else 0.6))))
+    gap = int(h * 0.3)
+    tot = sum(t[4] for t in tags) + gap * (len(tags) - 1)
+    if tot > max_w:  # empilées
+        rows = [[t] for t in tags]
+    else:
+        rows = [tags]
+    for row in rows:
+        tot = sum(t[4] for t in row) + gap * (len(row) - 1)
+        x = cx - tot // 2
+        for k, (lab, price, lw, pw, tw) in enumerate(row):
+            alt = len(prices) > 1 and price == prices[0]["price"] and lab == (prices[0].get("label") or "").upper()
+            bg, fg = (st["text"], "#FFFFFF") if alt else (st["accent"], st["on_accent"])
+            d.rounded_rectangle((x, y, x + tw, y + h), radius=h // 2, fill=P.rgba(bg))
+            tx = x + int(h * 0.3)
+            if lab:
+                lb = d.textbbox((0, 0), lab, font=fl)
+                d.text((tx, y + (h - (lb[3] + lb[1])) // 2), lab, font=fl, fill=P.rgba(fg, 230))
+                tx += lw + int(h * 0.3)
+            pb = d.textbbox((0, 0), price, font=fp)
+            d.text((tx, y + (h - (pb[3] + pb[1])) // 2), price, font=fp, fill=P.rgba(fg))
+            x += tw + gap
+        y += h + gap // 2
+    return y
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("config")
@@ -84,14 +164,17 @@ def main():
     cw = W - 2 * m
     gap = int(U * 0.022)
     txt, acc = P.rgba(st["text"]), P.rgba(st["accent"])
+    detoure = cfg.get("layout") == "detoure"
+    if cfg.get("confetti", detoure):
+        confetti(canvas, U, cfg.get("confetti_colors", [st["accent"], "#FFFFFF", "#FFB703", st["text"], "#FF8FB1"]))
 
     # ---- en-tête
     y = m
     if cfg.get("kicker"):
-        fk = P.font(st["script"], int(U * 0.032))
+        fk = P.font(st["script"], int(U * (0.026 if detoure else 0.032)))
         y = P.draw_lines(canvas, [cfg["kicker"]], fk, m, y, cw, acc, "center", 1.1)
-    ft, tl = P.fit(d, cfg.get("title", "Notre Carte"), st["title"], cw, int(U * 0.11), int(U * 0.10), int(U * 0.05), 1.0, max_lines=1)
-    y = P.draw_lines(canvas, tl, ft, m, y, cw, txt, "center", 1.0) + int(U * 0.015)
+    ft, tl = P.fit(d, cfg.get("title", "Notre Carte"), st["title"], cw, int(U * 0.11), int(U * (0.085 if detoure else 0.10)), int(U * 0.05), 1.0, max_lines=1)
+    y = P.draw_lines(canvas, tl, ft, m, y, cw, txt, "center", 1.0) + int(U * (0.0 if detoure else 0.015))
 
     # ---- pied (calculé d'abord pour réserver la place)
     foot_h = 0
@@ -106,7 +189,11 @@ def main():
     sections = cfg["sections"]
     sec_title_h = int(U * 0.058)
     name_h, desc_h = int(U * 0.046), int(U * 0.048)
-    text_h = name_h + desc_h + int(U * 0.01)
+    tag_h = int(U * 0.042)
+    if detoure:
+        sec_title_h = int(U * 0.05)
+        desc_h = int(U * 0.03)
+    text_h = name_h + desc_h + int(U * 0.01) + (tag_h + int(U * 0.012) if detoure else 0)
     rows = []
     for s in sections:
         n = len(s["items"])
@@ -114,8 +201,9 @@ def main():
         rows.append((s, n, card_w))
     avail = H - m - foot_h - y - len(rows) * (sec_title_h + text_h) - gap * (len(rows) - 1)
     # même hauteur de photo pour chaque rangée, plafonnée au ratio 0.9 de la carte
-    wts = [cwid ** 0.8 for _, _, cwid in rows]   # cartes larges = un peu plus hautes
-    photo_hs = [min(int(cwid * 0.9), int(avail * wt / sum(wts))) for (_, _, cwid), wt in zip(rows, wts)]
+    wts = [cwid ** (0.3 if detoure else 0.8) for _, _, cwid in rows]   # cartes larges = un peu plus hautes
+    cap = 1.1 if detoure else 0.9
+    photo_hs = [min(int(cwid * cap), int(avail * wt / sum(wts))) for (_, _, cwid), wt in zip(rows, wts)]
     extra = (avail - sum(photo_hs)) // max(1, len(rows) + 1)   # air restant réparti
     y += extra // 2
 
@@ -132,7 +220,31 @@ def main():
         d.line((m, ly, W // 2 - tw // 2 - int(U * 0.03), ly), fill=acc, width=lw)
         d.line((W // 2 + tw // 2 + int(U * 0.03), ly, W - m, ly), fill=acc, width=lw)
         y += sec_title_h
-        for i, it in enumerate(s["items"]):
+        for i, it in enumerate(s["items"]) if detoure else []:
+            x = m + i * (card_w + gap)
+            cx = x + card_w // 2
+            ty = y + int(U * 0.008)
+            fn, nl = P.fit(d, it["name"], st["title"], card_w, name_h, int(name_h * 0.95), int(name_h * 0.5), 1.0, max_lines=1)
+            ty = P.draw_lines(canvas, nl, fn, x, ty, card_w, txt, "center", 1.0)
+            if it.get("desc"):
+                fd, dl = P.fit(d, it["desc"], st["body"], card_w, desc_h, int(U * 0.019), int(U * 0.013), 1.15, max_lines=1)
+                ty = P.draw_lines(canvas, dl, fd, x, ty, card_w, P.rgba(st["text"], 230), "center", 1.2)
+            ty = price_tags(canvas, cx, ty + int(U * 0.008), it.get("prices", []), st, tag_h, card_w) + int(U * 0.004)
+            box_h = y + text_h + ph - ty
+            sc = it.get("scale", cfg.get("product_scale", 1.0))
+            src = base / it["image"]
+            if it.get("rotate"):
+                src = Image.open(src).convert("RGBA").rotate(it["rotate"], expand=True, resample=Image.BICUBIC)
+            im = cutout(src, int(card_w * 0.98 * sc), int(box_h * 1.0 * sc))
+            px, py = cx - im.width // 2, ty + (box_h - im.height) // 2
+            # halo clair + ombre au sol
+            glow = Image.new("RGBA", (card_w, box_h), (255, 255, 255, 0))
+            ImageDraw.Draw(glow).ellipse((card_w * .12, box_h * .08, card_w * .88, box_h * .95), fill=(255, 255, 255, 120))
+            canvas.alpha_composite(glow.filter(ImageFilter.GaussianBlur(int(min(card_w, box_h) * .09))), (x, ty))
+            sh, pad = shadow_of(im, max(4, int(U * 0.008)))
+            canvas.alpha_composite(sh, (px - pad + int(U * .004), py - pad + int(U * .012)))
+            canvas.alpha_composite(im, (px, py))
+        for i, it in enumerate(s["items"]) if not detoure else []:
             x = m + i * (card_w + gap)
             card, mask = photo_card(base / it["image"], card_w, ph, it.get("fit", "cover"),
                                     it.get("focus", [0.5, 0.5]), "#FFF1F5", "#FFD3DF", radius)
