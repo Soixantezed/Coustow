@@ -14,6 +14,8 @@ Config :
        "prices": [{"label": "menu enfant", "price": "7,50 €"}, {"label": "menu adulte", "price": "12 €"}]}
     ]}
   ],
+  couleurs optionnelles : "panel2" (dégradé), "section_color", "desc_color", "alt_bg"/"alt_fg" (1re étiquette prix),
+  "glow_color"/"glow", "shadow_color"/"shadow_alpha", "confetti_colors"
   "logo": "logo.png", "logo_h": 0.2   (logo PNG transparent en tête ; "title": "" pour masquer le titre)
   "layout": "cartes" | "detoure"   (detoure : produits PNG détourés posés sur le fond, nom + étiquettes prix au-dessus)
   "footer": "Sur place ou à emporter", "legal": "Liste des allergènes disponible sur demande."
@@ -120,7 +122,7 @@ def price_tags(canvas, cx, y, prices, st, h, max_w):
         x = cx - tot // 2
         for k, (lab, price, lw, pw, tw) in enumerate(row):
             alt = len(prices) > 1 and price == prices[0]["price"] and lab == (prices[0].get("label") or "").upper()
-            bg, fg = (st["text"], st["panel"]) if alt else (st["accent"], st["on_accent"])
+            bg, fg = (st.get("alt_bg", st["text"]), st.get("alt_fg", st["panel"])) if alt else (st["accent"], st["on_accent"])
             d.rounded_rectangle((x, y, x + tw, y + h), radius=h // 2, fill=P.rgba(bg))
             tx = x + int(h * 0.3)
             if lab:
@@ -168,6 +170,9 @@ def main():
     cw = W - 2 * m
     gap = int(U * 0.022)
     txt, acc = P.rgba(st["text"]), P.rgba(st["accent"])
+    sec = P.rgba(cfg.get("section_color", st["accent"]))
+    dcol = P.rgba(cfg.get("desc_color", st["text"]), 230)
+    st["alt_bg"], st["alt_fg"] = cfg.get("alt_bg", st["text"]), cfg.get("alt_fg", st["panel"])
     detoure = cfg.get("layout") == "detoure"
     if cfg.get("panel2"):  # dégradé vertical panel -> panel2
         g = Image.linear_gradient("L").resize((W, H))
@@ -232,11 +237,11 @@ def main():
         label = s["title"].upper() if st["upper"] else s["title"]
         tw = P.text_w(d, label, fs)
         ty = y + int(sec_title_h * 0.05)
-        P.draw_lines(canvas, [label], fs, m, ty, cw, acc, "center", 1.0)
+        P.draw_lines(canvas, [label], fs, m, ty, cw, sec, "center", 1.0)
         ly = y + sec_title_h // 2
         lw = max(4, int(U * 0.004))
-        d.line((m, ly, W // 2 - tw // 2 - int(U * 0.03), ly), fill=acc, width=lw)
-        d.line((W // 2 + tw // 2 + int(U * 0.03), ly, W - m, ly), fill=acc, width=lw)
+        d.line((m, ly, W // 2 - tw // 2 - int(U * 0.03), ly), fill=sec, width=lw)
+        d.line((W // 2 + tw // 2 + int(U * 0.03), ly, W - m, ly), fill=sec, width=lw)
         y += sec_title_h
         for i, it in enumerate(s["items"]) if detoure else []:
             x = m + i * (card_w + gap)
@@ -246,7 +251,7 @@ def main():
             ty = P.draw_lines(canvas, nl, fn, x, ty, card_w, txt, "center", 1.0)
             if it.get("desc"):
                 fd, dl = P.fit(d, it["desc"], st["body"], card_w, desc_h, int(U * 0.019), int(U * 0.013), 1.15, max_lines=1)
-                ty = P.draw_lines(canvas, dl, fd, x, ty, card_w, P.rgba(st["text"], 230), "center", 1.2)
+                ty = P.draw_lines(canvas, dl, fd, x, ty, card_w, dcol, "center", 1.2)
             ty = price_tags(canvas, cx, ty + int(U * 0.008), it.get("prices", []), st, tag_h, card_w) + int(U * 0.004)
             box_h = y + text_h + ph - ty
             sc = it.get("scale", cfg.get("product_scale", 1.0))
@@ -258,9 +263,9 @@ def main():
             # halo clair + ombre au sol
             gb = int(min(card_w, box_h) * .09)
             gp = gb * 3
-            glow = Image.new("RGBA", (card_w + 2 * gp, box_h + 2 * gp), (255, 255, 255, 0))
+            glow = Image.new("RGBA", (card_w + 2 * gp, box_h + 2 * gp), P.rgba(cfg.get("glow_color", "#FFFFFF"), 0))
             ImageDraw.Draw(glow).ellipse((gp + card_w * .12, gp + box_h * .12, gp + card_w * .88, gp + box_h * .92),
-                                         fill=(255, 255, 255, cfg.get("glow", 120)))
+                                         fill=P.rgba(cfg.get("glow_color", "#FFFFFF"), cfg.get("glow", 120)))
             glow = glow.filter(ImageFilter.GaussianBlur(gb))
             canvas.alpha_composite(glow, (x - gp, ty - gp))
             sh, pad = shadow_of(im, max(4, int(U * 0.008)), cfg.get("shadow_alpha", 110),
@@ -287,7 +292,7 @@ def main():
             ty = P.draw_lines(canvas, nl, fn, x, ty, card_w, txt, "center", 1.0)
             if it.get("desc"):
                 fd, dl = P.fit(d, it["desc"], st["body"], card_w, desc_h, int(U * 0.022), int(U * 0.015), 1.2, max_lines=2)
-                P.draw_lines(canvas, dl, fd, x, ty, card_w, P.rgba(st["text"], 230), "center", 1.2)
+                P.draw_lines(canvas, dl, fd, x, ty, card_w, dcol, "center", 1.2)
         y += ph + text_h + gap + extra
 
     # ---- pied
@@ -296,7 +301,7 @@ def main():
         P.pill(canvas, W // 2, fy, cfg["footer"], st, int(U * 0.024), "center")
         fy += int(U * 0.05)
     if cfg.get("legal"):
-        P.draw_lines(canvas, [cfg["legal"]], fl, m, fy, cw, P.rgba(st["text"], 200), "center", 1.1)
+        P.draw_lines(canvas, [cfg["legal"]], fl, m, fy, cw, P.rgba(cfg.get("desc_color", st["text"]), 200), "center", 1.1)
 
     out = Path(a.output)
     out.parent.mkdir(parents=True, exist_ok=True)
