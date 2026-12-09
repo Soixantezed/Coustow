@@ -14,6 +14,7 @@ Config :
        "prices": [{"label": "menu enfant", "price": "7,50 €"}, {"label": "menu adulte", "price": "12 €"}]}
     ]}
   ],
+  "logo": "logo.png", "logo_h": 0.2   (logo PNG transparent en tête ; "title": "" pour masquer le titre)
   "layout": "cartes" | "detoure"   (detoure : produits PNG détourés posés sur le fond, nom + étiquettes prix au-dessus)
   "footer": "Sur place ou à emporter", "legal": "Liste des allergènes disponible sur demande."
 }
@@ -62,6 +63,7 @@ def cutout(src, w, h):
     im.thumbnail((w, h), Image.LANCZOS)
     if im.width < w and im.height < h:  # agrandir si besoin
         k = min(w / im.width, h / im.height)
+        print(f"  ! produit agrandi x{k:.2f} ({im.width}x{im.height} -> {int(im.width*k)}x{int(im.height*k)}) : source un peu juste", file=sys.stderr)
         im = im.resize((int(im.width * k), int(im.height * k)), Image.LANCZOS)
     return im
 
@@ -76,13 +78,13 @@ def shadow_of(im, blur, alpha=110, color=(60, 10, 25)):
     return big.filter(ImageFilter.GaussianBlur(blur)), pad
 
 
-def confetti(canvas, U, colors, seed=7, density=0.0000016):
+def confetti(canvas, U, colors, seed=7, count_per_u2=20):
     import random
     rnd = random.Random(seed)
     W, H = canvas.size
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    for _ in range(int(W * H * density)):
+    for _ in range(int(count_per_u2 * W * H / (U * U))):
         x, y = rnd.uniform(0, W), rnd.uniform(0, H)
         c = P.rgba(rnd.choice(colors), rnd.randint(90, 170))
         if rnd.random() < 0.5:
@@ -177,11 +179,20 @@ def main():
 
     # ---- en-tête
     y = m
+    if cfg.get("logo"):  # logo à la place du titre
+        lg = Image.open(base / cfg["logo"]).convert("RGBA")
+        lh = int(U * cfg.get("logo_h", 0.2))
+        lg = lg.resize((int(lg.width * lh / lg.height), lh), Image.LANCZOS)
+        if lg.width > cw:
+            lg = lg.resize((cw, int(lg.height * cw / lg.width)), Image.LANCZOS)
+        canvas.alpha_composite(lg, ((W - lg.width) // 2, y - int(U * 0.01)))
+        y += lg.height
     if cfg.get("kicker"):
         fk = P.font(st["script"], int(U * (0.026 if detoure else 0.032)))
         y = P.draw_lines(canvas, [cfg["kicker"]], fk, m, y, cw, acc, "center", 1.1)
-    ft, tl = P.fit(d, cfg.get("title", "Notre Carte"), st["title"], cw, int(U * 0.11), int(U * (0.085 if detoure else 0.10)), int(U * 0.05), 1.0, max_lines=1)
-    y = P.draw_lines(canvas, tl, ft, m, y, cw, txt, "center", 1.0) + int(U * (0.0 if detoure else 0.015))
+    if cfg.get("title", "Notre Carte"):
+        ft, tl = P.fit(d, cfg.get("title", "Notre Carte"), st["title"], cw, int(U * 0.11), int(U * (0.085 if detoure else 0.10)), int(U * 0.05), 1.0, max_lines=1)
+        y = P.draw_lines(canvas, tl, ft, m, y, cw, txt, "center", 1.0) + int(U * (0.0 if detoure else 0.015))
 
     # ---- pied (calculé d'abord pour réserver la place)
     foot_h = 0
@@ -294,7 +305,13 @@ def main():
     print(f"{out}  ({W}x{H}px{f', {dpi} dpi' if dpi else ''})")
     if a.pdf:
         p = out.with_suffix(".pdf")
-        img.save(p, resolution=dpi or 150)
+        try:  # JPEG qualité 95 embarqué sans recompression, taille de page exacte
+            import img2pdf, io
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=95, subsampling=0, dpi=(dpi or 150, dpi or 150))
+            p.write_bytes(img2pdf.convert(buf.getvalue()))
+        except ImportError:
+            img.save(p, resolution=dpi or 150, quality=95)
         print(p)
 
 
