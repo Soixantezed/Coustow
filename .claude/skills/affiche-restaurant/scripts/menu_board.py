@@ -54,7 +54,9 @@ def photo_card(src, w, h, fit, focus, bg_top, bg_bottom, radius):
 def cutout(src, w, h):
     """Produit détouré (PNG alpha) mis à l'échelle dans w×h + ombre portée douce."""
     im = src if isinstance(src, Image.Image) else ImageOps.exif_transpose(Image.open(src)).convert("RGBA")
-    bb = im.getchannel("A").point(lambda v: 255 if v > 20 else 0).getbbox()
+    a = im.getchannel("A").point(lambda v: 0 if v < 40 else min(255, int((v - 40) * 255 / 175)))
+    im.putalpha(a)  # supprime les résidus de fond quasi transparents
+    bb = a.point(lambda v: 255 if v > 0 else 0).getbbox()
     if bb:
         im = im.crop(bb)
     im.thumbnail((w, h), Image.LANCZOS)
@@ -64,12 +66,12 @@ def cutout(src, w, h):
     return im
 
 
-def shadow_of(im, blur, alpha=110):
+def shadow_of(im, blur, alpha=110, color=(60, 10, 25)):
     a = im.getchannel("A").point(lambda v: int(v * alpha / 255))
-    sh = Image.new("RGBA", im.size, (60, 10, 25, 0))
+    sh = Image.new("RGBA", im.size, color + (0,))
     sh.putalpha(a)
     pad = blur * 3
-    big = Image.new("RGBA", (im.width + 2 * pad, im.height + 2 * pad), (60, 10, 25, 0))
+    big = Image.new("RGBA", (im.width + 2 * pad, im.height + 2 * pad), color + (0,))
     big.alpha_composite(sh, (pad, pad))
     return big.filter(ImageFilter.GaussianBlur(blur)), pad
 
@@ -116,7 +118,7 @@ def price_tags(canvas, cx, y, prices, st, h, max_w):
         x = cx - tot // 2
         for k, (lab, price, lw, pw, tw) in enumerate(row):
             alt = len(prices) > 1 and price == prices[0]["price"] and lab == (prices[0].get("label") or "").upper()
-            bg, fg = (st["text"], "#FFFFFF") if alt else (st["accent"], st["on_accent"])
+            bg, fg = (st["text"], st["panel"]) if alt else (st["accent"], st["on_accent"])
             d.rounded_rectangle((x, y, x + tw, y + h), radius=h // 2, fill=P.rgba(bg))
             tx = x + int(h * 0.3)
             if lab:
@@ -165,6 +167,11 @@ def main():
     gap = int(U * 0.022)
     txt, acc = P.rgba(st["text"]), P.rgba(st["accent"])
     detoure = cfg.get("layout") == "detoure"
+    if cfg.get("panel2"):  # dégradé vertical panel -> panel2
+        g = Image.linear_gradient("L").resize((W, H))
+        bot = Image.new("RGBA", (W, H), P.rgba(cfg["panel2"]))
+        bot.putalpha(g)
+        canvas.alpha_composite(bot)
     if cfg.get("confetti", detoure):
         confetti(canvas, U, cfg.get("confetti_colors", [st["accent"], "#FFFFFF", "#FFB703", st["text"], "#FF8FB1"]))
 
@@ -238,10 +245,15 @@ def main():
             im = cutout(src, int(card_w * 0.98 * sc), int(box_h * 1.0 * sc))
             px, py = cx - im.width // 2, ty + (box_h - im.height) // 2
             # halo clair + ombre au sol
-            glow = Image.new("RGBA", (card_w, box_h), (255, 255, 255, 0))
-            ImageDraw.Draw(glow).ellipse((card_w * .12, box_h * .08, card_w * .88, box_h * .95), fill=(255, 255, 255, 120))
-            canvas.alpha_composite(glow.filter(ImageFilter.GaussianBlur(int(min(card_w, box_h) * .09))), (x, ty))
-            sh, pad = shadow_of(im, max(4, int(U * 0.008)))
+            gb = int(min(card_w, box_h) * .09)
+            gp = gb * 3
+            glow = Image.new("RGBA", (card_w + 2 * gp, box_h + 2 * gp), (255, 255, 255, 0))
+            ImageDraw.Draw(glow).ellipse((gp + card_w * .12, gp + box_h * .12, gp + card_w * .88, gp + box_h * .92),
+                                         fill=(255, 255, 255, cfg.get("glow", 120)))
+            glow = glow.filter(ImageFilter.GaussianBlur(gb))
+            canvas.alpha_composite(glow, (x - gp, ty - gp))
+            sh, pad = shadow_of(im, max(4, int(U * 0.008)), cfg.get("shadow_alpha", 110),
+                                tuple(P.rgba(cfg.get("shadow_color", "#3C0A19"))[:3]))
             canvas.alpha_composite(sh, (px - pad + int(U * .004), py - pad + int(U * .012)))
             canvas.alpha_composite(im, (px, py))
         for i, it in enumerate(s["items"]) if not detoure else []:
